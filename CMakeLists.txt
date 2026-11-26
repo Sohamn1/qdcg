@@ -89,13 +89,13 @@ target_link_libraries(qdcg-core
 )
 
 target_compile_options(qdcg-core PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:
-        -O0
-        -g3
-        -fno-omit-frame-pointer
-        -fno-inline-functions
-        -Wall -Wextra -Wpedantic
-    >
+    $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
+
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O2 -g0>
+
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
 )
 
 if(QDCG_BUILD_TESTS)

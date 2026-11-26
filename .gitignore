@@ -3,4 +3,5 @@ authors
 /**/__pycache__/
 
 build/
+build-release/
 compile_commands.json

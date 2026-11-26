@@ -2,17 +2,26 @@
 
 Queryable Directed Code Graph: implementation, agent tool interface and skill for syntax and semantic aware codebase understanding.
 
-Build (Debug):
+Build:
 
 ```
+# Debug
 cmake -G Ninja -B build
 cmake --build build
+
+# Release
+cmake -G Ninja -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release
 ```
 
 Run tests:
 
 ```
+# Debug
 ctest --test-dir build --output-on-failure
+
+# Release
+ctest --test-dir build-release --output-on-failure
 ```
 
 Similar work:
