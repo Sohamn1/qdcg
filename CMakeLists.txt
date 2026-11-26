@@ -24,7 +24,7 @@ if(NOT DEFINED QDCG_BUILD_TESTS)
     endif()
 endif()
 
-find_package(Protobuf REQUIRED)
+find_package(Protobuf REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 
 include(FetchContent)
@@ -111,6 +111,14 @@ if(QDCG_BUILD_TESTS)
     target_compile_options(qdcg-tests PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang>:-O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
         $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    )
+
+    target_include_directories(qdcg-tests
+        PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include
+        PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
+            ${QDCG_PROTO_DIR}
     )
 
     include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)

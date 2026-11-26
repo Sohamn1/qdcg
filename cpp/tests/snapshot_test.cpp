@@ -1,0 +1,92 @@
+#include "core/errors.hpp"
+#include "core/snapshot.hpp"
+#include "qdcg.pb.h"
+
+#include <doctest/doctest.h>
+#include <fstream>
+
+using namespace qdcg::core;
+
+TEST_CASE("SnapshotStore: round-trip preserves graph") {
+  Graph g;
+  const NodeId a = g.add_node({.kind = NodeKind::Function,
+                               .name = "foo",
+                               .qualified_name = "m.foo",
+                               .file_id = 0,
+                               .start_line = 10,
+                               .end_line = 20});
+  const NodeId b = g.add_node(
+      {.kind = NodeKind::Function, .name = "bar", .qualified_name = "m.bar"});
+  g.add_file(
+      {.path = "src/m.py", .sha256 = "deadbeef", .language = Lang::Python});
+  g.add_edge({.src = a, .dst = b, .kind = EdgeKind::Calls});
+  g.build_indexes();
+
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-test.pb";
+  snapshot_save(g, tmp);
+  Graph loaded = snapshot_load(tmp);
+  std::filesystem::remove(tmp);
+
+  CHECK(loaded.node_count() == g.node_count());
+  CHECK(loaded.edge_count() == g.edge_count());
+  CHECK(loaded.file_count() == g.file_count());
+  CHECK(loaded.nodes[a].start_line == 10);
+  CHECK(loaded.nodes[a].end_line == 20);
+  CHECK(loaded.files[0].language == Lang::Python);
+  CHECK(loaded.find_exact("m.foo").size() == 1);
+  CHECK(loaded.out_edges(a).size() == 1);
+}
+
+TEST_CASE("SnapshotStore: schema_mismatch carries versions") {
+  qdcg::proto::Graph pb;
+  pb.set_format_version(999);
+
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-badschema.pb";
+  {
+    std::ofstream out(tmp, std::ios::binary);
+    REQUIRE(pb.SerializeToOstream(&out));
+    out.flush();
+  }
+
+  try {
+    snapshot_load(tmp);
+    FAIL("expected schema_mismatch");
+  }
+
+  catch (const qdcg::core::errors::schema_mismatch &e) {
+    CHECK(e.found() == 999);
+    CHECK(e.expected() == kFormatVersion);
+  }
+
+  std::filesystem::remove(tmp);
+}
+
+TEST_CASE("SnapshotStore: corrupt file throws snapshot_corrupt") {
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-garbage.pb";
+  {
+    std::ofstream out(tmp, std::ios::binary);
+    out.write("not a protobuf", 14);
+  }
+
+  CHECK_THROWS_AS(snapshot_load(tmp), qdcg::core::errors::snapshot_corrupt);
+
+  std::filesystem::remove(tmp);
+}
+
+TEST_CASE("SnapshotStore: empty file throws snapshot_corrupt") {
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-empty.pb";
+  {
+    std::ofstream out(tmp, std::ios::binary);
+  }
+
+  CHECK_THROWS_AS(snapshot_load(tmp), qdcg::core::errors::snapshot_corrupt);
+
+  std::filesystem::remove(tmp);
+}
+
+TEST_CASE("SnapshotStore: missing file throws snapshot_corrupt") {
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-nonexistent.pb";
+  std::filesystem::remove(tmp);
+
+  CHECK_THROWS_AS(snapshot_load(tmp), qdcg::core::errors::snapshot_corrupt);
+}

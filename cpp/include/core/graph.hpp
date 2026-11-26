@@ -13,7 +13,7 @@ using FileId = NodeId;
 using EdgeId = std::uint64_t;
 
 inline constexpr NodeId kInvalidNodeId = 0;
-inline constexpr std::uint64_t kSchemaVersion = 1;
+inline constexpr std::uint64_t kFormatVersion = 1;
 
 enum class NodeKind : std::uint8_t {
   Unspecified = 0,
