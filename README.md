@@ -2,6 +2,19 @@
 
 Queryable Directed Code Graph: implementation, agent tool interface and skill for syntax and semantic aware codebase understanding.
 
+Build (Debug):
+
+```
+cmake -G Ninja -B build
+cmake --build build
+```
+
+Run tests:
+
+```
+ctest --test-dir build --output-on-failure
+```
+
 Similar work:
 
 - [Codebase-Memory: Tree-Sitter-Based Knowledge Graphs for LLM Code Exploration via MCP](https://arxiv.org/abs/2603.27277)
