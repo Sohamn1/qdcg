@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package qdcg.v1;
+
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_FILE = 1;
+  NODE_KIND_MODULE = 2;
+  NODE_KIND_CLASS = 3;
+  NODE_KIND_FUNCTION = 4;
+  NODE_KIND_METHOD = 5;
+  NODE_KIND_VARIABLE = 6;
+  NODE_KIND_PARAMETER = 7;
+}
+
+enum EdgeKind {
+  EDGE_KIND_UNSPECIFIED = 0;
+  EDGE_KIND_CONTAINS = 1;
+  EDGE_KIND_DEFINES = 2;
+  EDGE_KIND_REFERENCES = 3;
+  EDGE_KIND_CALLS = 4;
+  EDGE_KIND_IMPORTS = 5;
+  EDGE_KIND_INHERITS = 6;
+}
+
+enum Lang {
+  LANG_UNSPECIFIED = 0;
+  LANG_PYTHON = 1;
+  LANG_JAVASCRIPT = 2;
+  LANG_C = 3;
+}
+
+message File {
+  uint64 id = 1;
+  string path = 2;
+  string sha256 = 3;
+  Lang language = 4;
+}
+
+message Node {
+  uint64 id = 1;
+  NodeKind kind = 2;
+  string name = 3;
+  string qualified_name = 4;
+  uint64 file_id = 5;
+  uint64 start_line = 6;
+  uint64 end_line = 7;
+}
+
+message Edge {
+  uint64 src = 1;
+  uint64 dst = 2;
+  EdgeKind kind = 3;
+}
+
+message Graph {
+  repeated Node nodes = 1;
+  repeated Edge edges = 2;
+  repeated File files = 3;
+}
