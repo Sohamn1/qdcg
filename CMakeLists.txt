@@ -24,6 +24,8 @@ if(NOT DEFINED QDCG_BUILD_TESTS)
     endif()
 endif()
 
+# packages
+
 find_package(Protobuf REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 
@@ -48,6 +50,8 @@ if(QDCG_BUILD_TESTS)
     FetchContent_MakeAvailable(doctest)
 endif()
 
+# protobufs
+
 set(QDCG_PROTO_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/proto)
 set(QDCG_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.cc)
 set(QDCG_PROTO_HDR  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.h)
@@ -61,6 +65,8 @@ protobuf_generate(
 )
 
 add_custom_target(qdcg_proto_gen DEPENDS ${QDCG_PROTO_SRC} ${QDCG_PROTO_HDR})
+
+# core library and executables
 
 file(GLOB_RECURSE QDCG_CORE_SRCS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/src/core/*.cpp
@@ -96,7 +102,9 @@ target_compile_options(qdcg-core PRIVATE
         -O2 -g0>
 
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
-)
+  )
+
+# tests
 
 if(QDCG_BUILD_TESTS)
     enable_testing()
