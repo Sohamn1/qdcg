@@ -66,7 +66,7 @@ protobuf_generate(
 
 add_custom_target(qdcg_proto_gen DEPENDS ${QDCG_PROTO_SRC} ${QDCG_PROTO_HDR})
 
-# core library and executables
+# core library
 
 file(GLOB_RECURSE QDCG_CORE_SRCS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/src/core/*.cpp
@@ -95,6 +95,22 @@ target_link_libraries(qdcg-core
 )
 
 target_compile_options(qdcg-core PRIVATE
+    $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
+
+    $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:
+        -O2 -g0>
+
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+  )
+
+# index executable
+
+add_executable(qdcg-index cpp/apps/index.cpp)
+
+target_link_libraries(qdcg-index PRIVATE qdcg-core)
+
+target_compile_options(qdcg-index PRIVATE
     $<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang>>:
         -O0 -g3 -fno-omit-frame-pointer -fno-inline-functions>
 
