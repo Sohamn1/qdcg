@@ -3,6 +3,7 @@
 #include "qdcg.pb.h"
 
 #include <doctest/doctest.h>
+
 #include <fstream>
 
 using namespace qdcg::core;
