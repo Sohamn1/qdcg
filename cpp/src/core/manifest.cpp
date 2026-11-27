@@ -52,6 +52,11 @@ std::string require_string(simdjson::dom::object &obj, std::string_view key) {
 
 // load
 Manifest::Manifest(const std::filesystem::path &path) {
+  if (!std::filesystem::exists(path)) {
+    format_version = kFormatVersion;
+    return;
+  }
+
   std::ifstream in(path, std::ios::binary);
 
   if (!in)
