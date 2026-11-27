@@ -23,7 +23,7 @@ TEST_CASE("SnapshotStore: round-trip preserves graph") {
   g.add_edge({.src = a, .dst = b, .kind = EdgeKind::Calls});
   g.build_indexes();
 
-  auto tmp = std::filesystem::temp_directory_path() / "qdcg-test.pb";
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-test.qdcg";
   snapshot_save(g, tmp);
   Graph loaded = snapshot_load(tmp);
   std::filesystem::remove(tmp);
@@ -42,7 +42,7 @@ TEST_CASE("SnapshotStore: schema_mismatch carries versions") {
   qdcg::proto::Graph pb;
   pb.set_format_version(999);
 
-  auto tmp = std::filesystem::temp_directory_path() / "qdcg-badschema.pb";
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-badschema.qdcg";
   {
     std::ofstream out(tmp, std::ios::binary);
     REQUIRE(pb.SerializeToOstream(&out));
@@ -63,7 +63,7 @@ TEST_CASE("SnapshotStore: schema_mismatch carries versions") {
 }
 
 TEST_CASE("SnapshotStore: corrupt file throws snapshot_corrupt") {
-  auto tmp = std::filesystem::temp_directory_path() / "qdcg-garbage.pb";
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-garbage.qdcg";
   {
     std::ofstream out(tmp, std::ios::binary);
     out.write("not a protobuf", 14);
@@ -75,7 +75,7 @@ TEST_CASE("SnapshotStore: corrupt file throws snapshot_corrupt") {
 }
 
 TEST_CASE("SnapshotStore: empty file throws snapshot_corrupt") {
-  auto tmp = std::filesystem::temp_directory_path() / "qdcg-empty.pb";
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-empty.qdcg";
   {
     std::ofstream out(tmp, std::ios::binary);
   }
@@ -86,7 +86,7 @@ TEST_CASE("SnapshotStore: empty file throws snapshot_corrupt") {
 }
 
 TEST_CASE("SnapshotStore: missing file throws snapshot_corrupt") {
-  auto tmp = std::filesystem::temp_directory_path() / "qdcg-nonexistent.pb";
+  auto tmp = std::filesystem::temp_directory_path() / "qdcg-nonexistent.qdcg";
   std::filesystem::remove(tmp);
 
   CHECK_THROWS_AS(snapshot_load(tmp), qdcg::core::errors::snapshot_corrupt);
