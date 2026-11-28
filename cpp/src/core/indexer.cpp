@@ -5,11 +5,13 @@
 
 #include "core/lang/ts/tsextractor.hpp"
 
+#include <atomic>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 
 #include <fstream>
 #include <print>
+#include <thread>
 
 namespace qdcg::core {
 
@@ -106,52 +108,97 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
 
   std::sort(files.begin(), files.end());
 
+  std::vector<std::unique_ptr<lang::ts::TSExtractor>> extractors(files.size());
+  std::vector<std::string> modules(files.size());
+  std::vector<std::string> hashes(files.size());
+  std::vector<std::uint64_t> line_counts(files.size());
+
+  for (std::size_t i = 0; i < files.size(); ++i) {
+    extractors[i] = lang::ts::make_extractor_for(repo, files[i]);
+
+    if (!extractors[i])
+      continue;
+
+    modules[i] = extractors[i]->module_name(files[i]);
+    hashes[i] = sha256_file(files[i]);
+    line_counts[i] = count_lines(files[i]);
+  }
+
+  std::vector<std::vector<Node>> per_file_nodes(files.size());
+  std::vector<std::string> per_file_errors(files.size());
+
+  const unsigned n_threads = std::max(1u, std::thread::hardware_concurrency());
+  std::atomic<std::size_t> next{0};
+
+  auto worker = [&] {
+    while (true) {
+      std::size_t i = next.fetch_add(1);
+
+      if (i >= files.size())
+        break;
+
+      if (!extractors[i])
+        continue;
+
+      per_file_nodes[i] = extractors[i]->extract(files[i], per_file_errors[i]);
+    }
+  };
+
+  std::vector<std::thread> threads;
+  threads.reserve(n_threads - 1);
+
+  for (unsigned t = 1; t < n_threads; ++t)
+    threads.emplace_back(worker);
+
+  worker();
+
+  for (auto &t : threads)
+    t.join();
+
   Graph g;
 
-  std::vector<FileId> file_ids;
+  std::vector<FileId> file_ids(files.size());
   file_ids.reserve(files.size());
 
-  for (const auto &abs_path : files) {
-    const auto rel = fs::relative(abs_path, repo).generic_string();
-    const auto module =
-        qdcg::core::lang::ts::module_name_from_path(repo, abs_path);
+  for (std::size_t i = 0; i < files.size(); ++i) {
+    if (!extractors[i])
+      continue;
+
+    const auto rel = fs::relative(files[i], repo).generic_string();
 
     const FileId fid = g.add_file({
         .path = rel,
-        .sha256 = sha256_file(abs_path),
+        .sha256 = std::move(hashes[i]),
         .language = Lang::Python,
     });
 
     const NodeId nid = g.add_node({
         .kind = NodeKind::File,
-        .name = abs_path.filename().string(),
-        .qualified_name = module,
+        .name = files[i].filename().string(),
+        .qualified_name = modules[i],
         .file_id = fid,
         .start_line = 1,
-        .end_line = count_lines(abs_path),
+        .end_line = line_counts[i],
     });
 
-    if (fid != nid) {
+    if (fid != nid)
       throw std::runtime_error("build_graph_from_repo: file/node id drift at " +
                                rel);
-    }
 
-    file_ids.push_back(fid);
+    file_ids[i] = fid;
   }
 
   for (std::size_t i = 0; i < files.size(); ++i) {
-    auto extractor = qdcg::core::lang::ts::make_extractor_for(repo, files[i]);
-    if (!extractor)
+    if (!extractors[i])
       continue;
 
-    std::string err;
-    auto nodes = extractor->extract(files[i], err);
-    if (!err.empty()) {
-      std::println(stderr, "WARN: {}: {}", files[i].string(), err);
+    if (!per_file_errors[i].empty()) {
+      std::println(stderr, "WARN: {}: {}", files[i].string(),
+                   per_file_errors[i]);
       continue;
     }
 
-    for (auto &n : nodes) {
+    for (auto &n : per_file_nodes[i]) {
       n.file_id = file_ids[i];
       const NodeId nid = g.add_node(std::move(n));
       g.add_edge({.src = file_ids[i], .dst = nid, .kind = EdgeKind::Contains});
