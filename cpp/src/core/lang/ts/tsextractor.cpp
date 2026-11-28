@@ -42,25 +42,4 @@ make_extractor_for(const std::filesystem::path &repo_root,
   return nullptr;
 }
 
-std::string module_name_from_path(const std::filesystem::path &repo_root,
-                                  const std::filesystem::path &abs_path) {
-  auto rel = std::filesystem::relative(abs_path, repo_root);
-  std::string s = rel.generic_string();
-
-  if (s.ends_with(".py"))
-    s.resize(s.size() - 3);
-
-  if (s.ends_with(".js"))
-    s.resize(s.size() - 3);
-
-  if (s.ends_with(".c") || s.ends_with(".h"))
-    s.resize(s.size() - 2);
-
-  // TODO Other langs
-
-  std::replace(s.begin(), s.end(), '/', '.');
-
-  return s;
-}
-
 } // namespace qdcg::core::lang::ts

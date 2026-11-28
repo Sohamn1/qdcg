@@ -1,6 +1,5 @@
 #include "core/lang/ts/pythontsextractor.hpp"
 #include "core/lang/ts/cursor.hpp"
-#include "core/lang/ts/tsextractor.hpp"
 
 #include <cstdint>
 #include <tree_sitter/api.h>
@@ -127,6 +126,19 @@ std::vector<Node> make_variable_nodes(TSNode assign, std::string_view source,
 
 } // namespace
 
+std::string
+PythonTSExtractor::module_name(const std::filesystem::path &abs_path) const {
+  auto rel = std::filesystem::relative(abs_path, repo_root());
+  std::string s = rel.generic_string();
+
+  if (s.ends_with(".py"))
+    s.resize(s.size() - 3);
+
+  std::replace(s.begin(), s.end(), '/', '.');
+
+  return s;
+}
+
 std::vector<Node>
 PythonTSExtractor::extract(const std::filesystem::path &abs_path,
                            std::string &error) {
@@ -161,8 +173,6 @@ PythonTSExtractor::extract(const std::filesystem::path &abs_path,
   }
   */
 
-  const std::string module_name = module_name_from_path(repo_root(), abs_path);
-
   std::vector<Node> nodes;
 
   walk_preorder(root, [&](TSNode n) {
@@ -174,18 +184,18 @@ PythonTSExtractor::extract(const std::filesystem::path &abs_path,
     if (t == "class_definition") {
       auto n_name = child_by_field(n, "name");
       nodes.push_back(
-          make_node(n, n_name, NodeKind::Class, source, module_name));
+          make_node(n, n_name, NodeKind::Class, source, module_name(abs_path)));
     }
 
     else if (t == "function_definition") {
       auto n_name = child_by_field(n, "name");
-      nodes.push_back(
-          make_node(n, n_name, function_kind(n), source, module_name));
+      nodes.push_back(make_node(n, n_name, function_kind(n), source,
+                                module_name(abs_path)));
     }
 
     else if (t == "assignment") {
       if (is_class_or_module_scope(n)) {
-        for (Node v : make_variable_nodes(n, source, module_name))
+        for (Node v : make_variable_nodes(n, source, module_name(abs_path)))
           nodes.push_back(std::move(v));
       }
     }
