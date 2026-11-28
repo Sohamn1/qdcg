@@ -28,6 +28,7 @@ endif()
 
 find_package(Protobuf REQUIRED CONFIG)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 include(FetchContent)
 
@@ -40,6 +41,20 @@ FetchContent_Declare(simdjson
 set(BUILD_SHARED_LIBS         OFF CACHE BOOL "" FORCE)
 set(SIMDJSON_DEVELOPER_MODE   OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(simdjson)
+
+FetchContent_Declare(tree-sitter
+    GIT_REPOSITORY https://github.com/tree-sitter/tree-sitter.git
+    GIT_TAG        v0.27.2
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(tree-sitter)
+
+FetchContent_Declare(tree-sitter-python
+    GIT_REPOSITORY https://github.com/tree-sitter/tree-sitter-python.git
+    GIT_TAG        v0.25.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(tree-sitter-python)
 
 if(QDCG_BUILD_TESTS)
     FetchContent_Declare(doctest
@@ -90,8 +105,15 @@ target_include_directories(qdcg-core
 target_link_libraries(qdcg-core
     PUBLIC
         protobuf::libprotobuf
+
         simdjson::simdjson
+
         Threads::Threads
+
+        OpenSSL::Crypto
+
+        tree-sitter
+        tree-sitter-python
 )
 
 target_compile_options(qdcg-core PRIVATE
