@@ -1,6 +1,7 @@
 #include "core/indexer.hpp"
 #include "core/graph.hpp"
 #include "core/manifest.hpp"
+#include "core/merkle.hpp"
 #include "core/snapshot.hpp"
 
 #include "core/lang/ts/tsextractor.hpp"
@@ -208,21 +209,6 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
   return g;
 }
 
-// STUB replace with real merkle
-std::string compute_merkle_root(const Graph &g) {
-  std::string combined;
-
-  for (const auto &f : g.files)
-    combined += f.sha256;
-
-  std::size_t h = std::hash<std::string>{}(combined);
-  char buf[17];
-
-  std::snprintf(buf, sizeof(buf), "%016zx", h);
-
-  return std::string(buf) + std::string(buf);
-}
-
 std::string now_iso8601() {
   std::time_t now = std::time(nullptr);
   std::tm utc_tm{};
@@ -248,7 +234,7 @@ IndexResult build_full(const IndexOptions &opts) {
   Graph g = build_graph_from_repo(opts.repo);
   g.build_indexes();
 
-  std::string merkle = compute_merkle_root(g);
+  std::string merkle = merkle_root(g.files);
   auto filename = snapshot_filename_from_merkle(merkle);
   auto snap_path = snapshot_path(opts.qdcg_dir, filename.string());
 
@@ -270,6 +256,17 @@ IndexResult build_full(const IndexOptions &opts) {
   manifest.merkle_root = merkle;
   manifest.built_at = now_iso8601();
   manifest.snapshots.insert(manifest.snapshots.begin(), filename.string());
+
+  {
+    auto it = manifest.snapshots.begin() + 1;
+    while (it != manifest.snapshots.end()) {
+      if (*it == filename.string()) {
+        it = manifest.snapshots.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
 
   // maintain 3 snapshots, delete older ones
   while (manifest.snapshots.size() > 3) {

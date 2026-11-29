@@ -4,54 +4,140 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <set>
 
 using namespace qdcg::core;
 
-TEST_CASE("indexer: build_full creates snapshot and manifest") {
-  auto repo = std::filesystem::temp_directory_path() / "qdcg-idx-test";
-  std::filesystem::create_directories(repo);
+namespace {
 
+namespace fs = std::filesystem;
+
+fs::path make_repo(std::string_view content) {
+  auto repo = fs::temp_directory_path() / "qdcg-prune-test";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+  std::ofstream(repo / "demo.py") << content;
+  return repo;
+}
+
+std::vector<fs::path> snapshot_files(const fs::path &qdcg_dir) {
+  std::vector<fs::path> out;
+  for (const auto &e : fs::directory_iterator(qdcg_dir)) {
+    if (e.path().extension() == ".qdcg")
+      out.push_back(e.path());
+  }
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
+  auto repo = make_repo("def foo():\n    pass\n");
   auto qdcg_dir = repo / ".qdcg";
-  std::filesystem::create_directories(qdcg_dir);
 
-  IndexOptions opts{repo, qdcg_dir, "deadbeef"};
+  IndexOptions opts{repo, qdcg_dir, ""};
   auto r = build_full(opts);
 
   CHECK(r.ok);
   CHECK(r.changed);
-  CHECK(std::filesystem::exists(qdcg_dir / "manifest.json"));
-  CHECK(std::filesystem::exists(qdcg_dir / r.snapshot_filename));
+  CHECK_FALSE(r.snapshot_filename.empty());
 
   Manifest m(qdcg_dir / "manifest.json");
   CHECK(m.snapshots.size() == 1);
   CHECK(m.snapshots.front() == r.snapshot_filename);
-  CHECK(m.git_head == "deadbeef");
+  CHECK(m.git_head == "");
+  CHECK(m.built_at.ends_with("Z"));
 
-  std::filesystem::remove_all(repo);
+  CHECK(snapshot_files(qdcg_dir).size() == 1);
+
+  fs::remove_all(repo);
 }
 
 TEST_CASE("indexer: build_full is idempotent") {
-  auto repo = std::filesystem::temp_directory_path() / "qdcg-idx-test";
-  std::filesystem::create_directories(repo);
-
+  auto repo = make_repo("def foo():\n    pass\n");
   auto qdcg_dir = repo / ".qdcg";
-  std::filesystem::create_directories(qdcg_dir);
 
-  IndexOptions opts{repo, qdcg_dir, "deadbeef"};
+  IndexOptions opts{repo, qdcg_dir, ""};
+  auto r1 = build_full(opts);
+  REQUIRE(r1.ok);
+  REQUIRE(r1.changed);
 
-  build_full(opts);
   auto r2 = build_full(opts);
   CHECK(r2.ok);
-  CHECK_FALSE(r2.changed); // second build is a no-op
+  CHECK_FALSE(r2.changed);
+  CHECK(r2.snapshot_filename == r1.snapshot_filename);
 
   Manifest m(qdcg_dir / "manifest.json");
-  CHECK(m.snapshots.size() == 1); // still one
-  std::filesystem::remove_all(repo);
+  CHECK(m.snapshots.size() == 1);
+  CHECK(snapshot_files(qdcg_dir).size() == 1);
+
+  fs::remove_all(repo);
 }
 
-/* TODO after full merkle and
+TEST_CASE("indexer: build_full prunes to 3 snapshots") {
+  auto repo = make_repo("v0\n");
+  auto qdcg_dir = repo / ".qdcg";
 
-TEST_CASE("indexer: build_full prunes to 3") {
+  IndexOptions opts{repo, qdcg_dir, ""};
+
+  std::vector<std::string> filenames;
+  for (int i = 0; i < 5; ++i) {
+    std::ofstream(repo / "demo.py") << "v" << i << "\n";
+    auto r = build_full(opts);
+    REQUIRE(r.ok);
+    REQUIRE(r.changed);
+    filenames.push_back(r.snapshot_filename);
+  }
+
+  std::set<std::string> unique(filenames.begin(), filenames.end());
+  CHECK(unique.size() == 5);
+
+  Manifest m(qdcg_dir / "manifest.json");
+  REQUIRE(m.snapshots.size() == 3);
+  CHECK(m.snapshots[0] == filenames[4]);
+  CHECK(m.snapshots[1] == filenames[3]);
+  CHECK(m.snapshots[2] == filenames[2]);
+
+  auto files = snapshot_files(qdcg_dir);
+  CHECK(files.size() == 3);
+
+  std::set<std::string> on_disk;
+  for (const auto &f : files)
+    on_disk.insert(f.filename().string());
+  CHECK(on_disk.contains(filenames[2]));
+  CHECK(on_disk.contains(filenames[3]));
+  CHECK(on_disk.contains(filenames[4]));
+  CHECK_FALSE(on_disk.contains(filenames[0]));
+  CHECK_FALSE(on_disk.contains(filenames[1]));
+
+  fs::remove_all(repo);
 }
 
-*/
+TEST_CASE("indexer: rebuilding an old snapshot promotes it to current") {
+  auto repo = make_repo("v0\n");
+  auto qdcg_dir = repo / ".qdcg";
+
+  IndexOptions opts{repo, qdcg_dir, ""};
+
+  std::vector<std::string> filenames;
+  for (int i = 0; i < 3; ++i) {
+    std::ofstream(repo / "demo.py") << "v" << i << "\n";
+    filenames.push_back(build_full(opts).snapshot_filename);
+  }
+
+  std::ofstream(repo / "demo.py") << "v0\n";
+  auto r = build_full(opts);
+
+  REQUIRE(r.ok);
+  CHECK(r.changed);
+  CHECK(r.snapshot_filename == filenames[0]);
+
+  Manifest m(qdcg_dir / "manifest.json");
+  CHECK(m.snapshots.size() == 3);
+  CHECK(m.snapshots.front() == filenames[0]);
+
+  CHECK(snapshot_files(qdcg_dir).size() == 3);
+
+  fs::remove_all(repo);
+}
