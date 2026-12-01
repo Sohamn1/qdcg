@@ -36,7 +36,4 @@ std::unique_ptr<TSExtractor>
 make_extractor_for(const std::filesystem::path &repo_root,
                    const std::filesystem::path &path);
 
-std::string module_name_from_path(const std::filesystem::path &repo_root,
-                                  const std::filesystem::path &abs_path);
-
 } // namespace qdcg::core::lang::ts
