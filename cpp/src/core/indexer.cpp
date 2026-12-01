@@ -1,4 +1,5 @@
 #include "core/indexer.hpp"
+#include "core/errors.hpp"
 #include "core/graph.hpp"
 #include "core/lang/languages.hpp"
 #include "core/manifest.hpp"
@@ -196,13 +197,11 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     });
 
     if (fid != nid)
-      // TODO New exception
-      throw std::runtime_error("build_graph_from_repo: file/node id drift at " +
-                               rel);
+      throw errors::invariant_violation(
+          "build_graph_from_repo: file/node id drift at " + modules[i]);
 
     file_ids[i] = fid;
   }
-
   for (std::size_t i = 0; i < files.size(); ++i) {
     if (!extractors[i])
       continue;

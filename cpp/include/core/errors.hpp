@@ -54,4 +54,10 @@ public:
       : std::runtime_error("manifest corrupt: " + what) {}
 };
 
+class invariant_violation : public std::logic_error {
+public:
+  explicit invariant_violation(const std::string &what)
+      : std::logic_error("invariant violation: " + what) {}
+};
+
 } // namespace qdcg::core::errors
