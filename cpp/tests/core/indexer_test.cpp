@@ -193,3 +193,29 @@ TEST_CASE("build_incremental: falls back to full on missing manifest") {
 
   fs::remove_all(repo);
 }
+
+TEST_CASE("build_incremental: multiple files don't drift IDs") {
+  auto repo = std::filesystem::temp_directory_path() / "qdcg-inc-multi";
+  std::filesystem::remove_all(repo);
+  std::filesystem::create_directories(repo);
+
+  std::ofstream(repo / "a.py") << "def a(): pass\n";
+  std::ofstream(repo / "b.py") << "def b(): pass\n";
+
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  REQUIRE(build_full(opts).ok);
+
+  std::ofstream(repo / "a.py") << "def a(): pass\ndef c(): pass\n";
+
+  auto r = build_incremental(opts);
+  CHECK(r.ok);
+
+  auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
+  for (std::size_t i = 0; i < g.file_count(); ++i) {
+    CHECK(g.files[i].id == i);
+    CHECK(g.nodes[i].id == i);
+    CHECK(g.nodes[i].kind == NodeKind::File);
+  }
+
+  std::filesystem::remove_all(repo);
+}

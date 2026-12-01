@@ -416,42 +416,48 @@ IndexResult build_incremental(const IndexOptions &opts) {
     const auto &abs_path = disk_files[i];
 
     FileId fid = new_graph.add_file(new_records[i]);
+
     auto extractor = lang::ts::make_extractor_for(opts.repo, abs_path);
-    std::string module =
+    std::string mod =
         extractor ? extractor->module_name(abs_path) : new_records[i].path;
 
     NodeId nid = new_graph.add_node({
         .kind = NodeKind::File,
         .name = abs_path.filename().string(),
-        .qualified_name = module,
+        .qualified_name = mod,
         .file_id = fid,
         .start_line = 1,
         .end_line = scans[i].line_count,
     });
 
-    if (fid != nid) {
-      // TODO new exception
-      throw std::runtime_error("build_incremental: file/node id drift");
-    }
+    if (fid != nid)
+      throw errors::invariant_violation(
+          "build_incremental: file/node id drift at " + mod);
 
     file_ids[i] = fid;
+  }
+
+  for (std::size_t i = 0; i < disk_files.size(); ++i) {
+    const auto &abs_path = disk_files[i];
+    FileId fid = file_ids[i];
 
     bool unchanged = !changed_paths.contains(new_records[i].path);
 
     if (unchanged) {
       auto old_fid_it = old_fid_by_path.find(new_records[i].path);
+      if (old_fid_it == old_fid_by_path.end())
+        continue;
 
-      if (old_fid_it != old_fid_by_path.end()) {
-        for (const Node *old_node : nodes_by_file[old_fid_it->second]) {
-          Node copy = *old_node;
-          copy.file_id = fid;
+      for (const Node *old_node : nodes_by_file[old_fid_it->second]) {
+        Node copy = *old_node;
+        copy.file_id = fid;
 
-          NodeId new_nid = new_graph.add_node(std::move(copy));
-          new_graph.add_edge(
-              {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
-        }
+        NodeId new_nid = new_graph.add_node(std::move(copy));
+        new_graph.add_edge(
+            {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
       }
     } else {
+      auto extractor = lang::ts::make_extractor_for(opts.repo, abs_path);
       if (!extractor)
         continue;
 
@@ -466,7 +472,6 @@ IndexResult build_incremental(const IndexOptions &opts) {
       for (auto &n : nodes) {
         n.file_id = fid;
         NodeId new_nid = new_graph.add_node(std::move(n));
-
         new_graph.add_edge(
             {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
       }
