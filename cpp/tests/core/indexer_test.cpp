@@ -1,5 +1,6 @@
 #include "core/indexer.hpp"
 #include "core/manifest.hpp"
+#include "core/snapshot.hpp"
 
 #include <doctest/doctest.h>
 
@@ -138,6 +139,57 @@ TEST_CASE("indexer: rebuilding an old snapshot promotes it to current") {
   CHECK(m.snapshots.front() == filenames[0]);
 
   CHECK(snapshot_files(qdcg_dir).size() == 3);
+
+  fs::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: only re-extracts changed files") {
+  auto repo = make_repo("def a(): pass\ndef b(): pass\n");
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+
+  auto r1 = build_full(opts);
+  REQUIRE(r1.ok);
+
+  std::ofstream(repo / "demo.py")
+      << "def a(): pass\ndef b(): pass\ndef c(): pass\n";
+
+  auto r2 = build_incremental(opts);
+
+  REQUIRE(r2.ok);
+  CHECK(r2.changed);
+  CHECK(r2.snapshot_filename != r1.snapshot_filename);
+
+  Graph g = snapshot_load(snapshot_path(opts.qdcg_dir, r2.snapshot_filename));
+
+  CHECK(g.find_exact("demo.a").size() == 1);
+  CHECK(g.find_exact("demo.c").size() == 1);
+
+  fs::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: unchanged repo is a no-op") {
+  auto repo = make_repo("def foo(): pass\n");
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+  auto r1 = build_full(opts);
+
+  auto r2 = build_incremental(opts);
+
+  CHECK(r2.ok);
+  CHECK_FALSE(r2.changed);
+  CHECK(r2.snapshot_filename == r1.snapshot_filename);
+
+  fs::remove_all(repo);
+}
+
+TEST_CASE("build_incremental: falls back to full on missing manifest") {
+  auto repo = make_repo("def foo(): pass\n");
+  IndexOptions opts{repo, repo / ".qdcg", ""};
+
+  auto r = build_incremental(opts);
+
+  CHECK(r.ok);
+  CHECK(r.changed);
+  CHECK(fs::exists(repo / ".qdcg" / "manifest.json"));
 
   fs::remove_all(repo);
 }

@@ -1,5 +1,6 @@
 #include "core/indexer.hpp"
 #include "core/graph.hpp"
+#include "core/lang/languages.hpp"
 #include "core/manifest.hpp"
 #include "core/merkle.hpp"
 #include "core/snapshot.hpp"
@@ -13,7 +14,9 @@
 #include <chrono>
 #include <fstream>
 #include <print>
+#include <string>
 #include <thread>
+#include <unordered_set>
 
 namespace qdcg::core {
 
@@ -87,8 +90,8 @@ bool should_skip(const std::string &rel) {
   return false;
 }
 
-// TODO add SCIP
-Graph build_graph_from_repo(const std::filesystem::path &repo) {
+std::vector<std::filesystem::path>
+get_source_files(const std::filesystem::path &repo) {
   namespace fs = std::filesystem;
 
   std::vector<fs::path> files;
@@ -98,7 +101,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     if (!entry.is_regular_file())
       continue;
 
-    if (entry.path().extension() != ".py")
+    if (!lang::is_supported_file(entry.path().extension().string()))
       continue;
 
     auto rel = fs::relative(entry.path(), repo).generic_string();
@@ -109,6 +112,15 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
   }
 
   std::sort(files.begin(), files.end());
+
+  return files;
+}
+
+// TODO add SCIP
+Graph build_graph_from_repo(const std::filesystem::path &repo) {
+  namespace fs = std::filesystem;
+
+  auto files = get_source_files(repo);
 
   std::vector<std::unique_ptr<lang::ts::TSExtractor>> extractors(files.size());
   std::vector<std::string> modules(files.size());
@@ -171,7 +183,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     const FileId fid = g.add_file({
         .path = rel,
         .sha256 = std::move(hashes[i]),
-        .language = Lang::Python,
+        .language = lang::lang_from_extension(files[i].extension().string()),
     });
 
     const NodeId nid = g.add_node({
@@ -184,6 +196,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     });
 
     if (fid != nid)
+      // TODO New exception
       throw std::runtime_error("build_graph_from_repo: file/node id drift at " +
                                rel);
 
@@ -214,6 +227,54 @@ std::string now_iso8601() {
   auto now = std::chrono::floor<std::chrono::seconds>(
       std::chrono::system_clock::now());
   return std::format("{:%Y-%m-%dT%H:%M:%SZ}", now);
+}
+
+struct FileScan {
+  std::string sha256;
+  std::uint64_t line_count = 0;
+};
+
+FileScan scan_file(const std::filesystem::path &path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return {"", 0};
+
+  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),
+                                                              EVP_MD_CTX_free);
+  if (!ctx)
+    return {"", 0};
+  if (EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
+    return {"", 0};
+
+  FileScan result;
+  char buf[8192];
+
+  while (in.read(buf, sizeof(buf)) || in.gcount() > 0) {
+    std::size_t n = static_cast<std::size_t>(in.gcount());
+
+    if (EVP_DigestUpdate(ctx.get(), buf, n) != 1)
+      return {"", 0};
+
+    for (std::size_t i = 0; i < n; ++i) {
+      if (buf[i] == '\n')
+        ++result.line_count;
+    }
+  }
+
+  unsigned char hash[EVP_MAX_MD_SIZE];
+  unsigned int hash_len = 0;
+  if (EVP_DigestFinal_ex(ctx.get(), hash, &hash_len) != 1)
+    return {"", 0};
+
+  static constexpr char hex[] = "0123456789abcdef";
+  result.sha256.reserve(hash_len * 2);
+
+  for (unsigned int i = 0; i < hash_len; ++i) {
+    result.sha256.push_back(hex[hash[i] >> 4]);
+    result.sha256.push_back(hex[hash[i] & 0xF]);
+  }
+
+  return result;
 }
 
 } // namespace
@@ -273,6 +334,185 @@ IndexResult build_full(const IndexOptions &opts) {
 
   manifest.save(manifest_path);
 
+  return {.ok = true, .changed = true, .snapshot_filename = filename.string()};
+}
+
+IndexResult build_incremental(const IndexOptions &opts) {
+  namespace fs = std::filesystem;
+
+  std::error_code ec;
+  fs::create_directories(opts.qdcg_dir, ec);
+  if (ec)
+    return {.ok = false, .error = "cannot create " + opts.qdcg_dir.string()};
+
+  auto manifest_path = opts.qdcg_dir / "manifest.json";
+  Manifest manifest;
+  Graph old_graph;
+
+  if (fs::exists(manifest_path)) {
+    manifest = Manifest(manifest_path);
+
+    if (!manifest.snapshots.empty()) {
+      auto old_path = snapshot_path(opts.qdcg_dir, manifest.snapshots.front());
+      old_graph = snapshot_load(old_path);
+    }
+  }
+
+  if (manifest.snapshots.empty()) {
+    return build_full(opts);
+  }
+
+  auto disk_files = get_source_files(opts.repo);
+
+  std::vector<FileRecord> new_records;
+  std::vector<FileScan> scans(disk_files.size());
+  new_records.reserve(disk_files.size());
+
+  for (std::size_t i = 0; i < disk_files.size(); ++i) {
+    scans[i] = scan_file(disk_files[i]);
+
+    new_records.push_back({
+        .path = fs::relative(disk_files[i], opts.repo).generic_string(),
+        .sha256 = scans[i].sha256,
+        .language =
+            lang::lang_from_extension(disk_files[i].extension().string()),
+    });
+  }
+
+  auto changes = diff_files(old_graph.files, new_records);
+  if (changes.empty()) {
+    manifest.git_head = opts.git_head;
+    manifest.save(manifest_path);
+
+    return {.ok = true,
+            .changed = false,
+            .snapshot_filename = manifest.snapshots.front()};
+  }
+
+  std::unordered_map<FileId, std::vector<const Node *>> nodes_by_file;
+
+  for (const auto &n : old_graph.nodes) {
+    if (n.kind != NodeKind::File) {
+      nodes_by_file[n.file_id].push_back(&n);
+    }
+  }
+
+  std::unordered_map<std::string, FileId> old_fid_by_path;
+
+  for (const auto &f : old_graph.files) {
+    old_fid_by_path[f.path] = f.id;
+  }
+
+  std::unordered_set<std::string> changed_paths;
+
+  for (const auto &c : changes) {
+    changed_paths.insert(c.path.string());
+  }
+
+  Graph new_graph;
+  std::vector<FileId> file_ids(disk_files.size());
+
+  for (std::size_t i = 0; i < disk_files.size(); ++i) {
+    const auto &abs_path = disk_files[i];
+
+    FileId fid = new_graph.add_file(new_records[i]);
+    auto extractor = lang::ts::make_extractor_for(opts.repo, abs_path);
+    std::string module =
+        extractor ? extractor->module_name(abs_path) : new_records[i].path;
+
+    NodeId nid = new_graph.add_node({
+        .kind = NodeKind::File,
+        .name = abs_path.filename().string(),
+        .qualified_name = module,
+        .file_id = fid,
+        .start_line = 1,
+        .end_line = scans[i].line_count,
+    });
+
+    if (fid != nid) {
+      // TODO new exception
+      throw std::runtime_error("build_incremental: file/node id drift");
+    }
+
+    file_ids[i] = fid;
+
+    bool unchanged = !changed_paths.contains(new_records[i].path);
+
+    if (unchanged) {
+      auto old_fid_it = old_fid_by_path.find(new_records[i].path);
+
+      if (old_fid_it != old_fid_by_path.end()) {
+        for (const Node *old_node : nodes_by_file[old_fid_it->second]) {
+          Node copy = *old_node;
+          copy.file_id = fid;
+
+          NodeId new_nid = new_graph.add_node(std::move(copy));
+          new_graph.add_edge(
+              {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
+        }
+      }
+    } else {
+      if (!extractor)
+        continue;
+
+      std::string err;
+      auto nodes = extractor->extract(abs_path, err);
+
+      if (!err.empty()) {
+        std::println(stderr, "WARN: {}: {}", abs_path.string(), err);
+        continue;
+      }
+
+      for (auto &n : nodes) {
+        n.file_id = fid;
+        NodeId new_nid = new_graph.add_node(std::move(n));
+
+        new_graph.add_edge(
+            {.src = fid, .dst = new_nid, .kind = EdgeKind::Contains});
+      }
+    }
+  }
+
+  new_graph.build_indexes();
+
+  std::string merkle = merkle_root(new_graph.files);
+  auto filename = snapshot_filename_from_merkle(merkle);
+  auto snap_path = snapshot_path(opts.qdcg_dir, filename.string());
+
+  if (manifest.snapshots.front() == filename.string()) {
+    manifest.git_head = opts.git_head;
+    manifest.save(manifest_path);
+    return {
+        .ok = true, .changed = false, .snapshot_filename = filename.string()};
+  }
+
+  snapshot_save(new_graph, snap_path);
+
+  manifest.format_version = kFormatVersion;
+  manifest.git_head = opts.git_head;
+  manifest.merkle_root = merkle;
+  manifest.built_at = now_iso8601();
+  manifest.snapshots.insert(manifest.snapshots.begin(), filename.string());
+
+  {
+    auto it = manifest.snapshots.begin() + 1;
+
+    while (it != manifest.snapshots.end()) {
+      if (*it == filename.string())
+        it = manifest.snapshots.erase(it);
+      else
+        ++it;
+    }
+  }
+
+  while (manifest.snapshots.size() > 3) {
+    auto stale = manifest.snapshots.back();
+    manifest.snapshots.pop_back();
+    std::error_code e;
+    fs::remove(snapshot_path(opts.qdcg_dir, stale), e);
+  }
+
+  manifest.save(manifest_path);
   return {.ok = true, .changed = true, .snapshot_filename = filename.string()};
 }
 

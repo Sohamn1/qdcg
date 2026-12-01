@@ -19,4 +19,6 @@ struct IndexResult {
 
 IndexResult build_full(const IndexOptions &opts);
 
+IndexResult build_incremental(const IndexOptions &opts);
+
 } // namespace qdcg::core

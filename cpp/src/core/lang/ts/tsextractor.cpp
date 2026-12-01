@@ -1,6 +1,7 @@
 #include "core/lang/ts/tsextractor.hpp"
 #include "core/graph.hpp"
 
+#include "core/lang/languages.hpp"
 #include "core/lang/ts/pythontsextractor.hpp"
 
 #include <memory>
@@ -28,18 +29,8 @@ make_extractor(Lang lang, const std::filesystem::path &repo_root) {
 std::unique_ptr<TSExtractor>
 make_extractor_for(const std::filesystem::path &repo_root,
                    const std::filesystem::path &path) {
-  auto ext = path.extension().string();
-
-  if (ext == ".py")
-    return make_extractor(Lang::Python, repo_root);
-
-  if (ext == ".js")
-    return make_extractor(Lang::JavaScript, repo_root);
-
-  if (ext == ".c" || ext == ".h")
-    return make_extractor(Lang::C, repo_root);
-
-  return nullptr;
+  return make_extractor(lang_from_extension(path.extension().string()),
+                        repo_root);
 }
 
 } // namespace qdcg::core::lang::ts
