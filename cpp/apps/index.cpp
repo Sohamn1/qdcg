@@ -124,9 +124,27 @@ int cmd_stats(const Args &a) {
   return 0;
 }
 
-int cmd_reindex(const Args &) {
-  std::println(stderr, "reindex: not implemented yet");
-  return 1;
+int cmd_reindex(const Args &a) {
+  auto repo = a.repo;
+  auto qdcg_dir = repo / ".qdcg";
+  auto git_head = current_git_head(repo);
+
+  qdcg::core::IndexOptions opts{
+      .repo = repo, .qdcg_dir = qdcg_dir, .git_head = git_head};
+  auto r = qdcg::core::build_incremental(opts);
+
+  if (!r.ok) {
+    std::println(stderr, "reindex failed: {}", r.error);
+    return 1;
+  }
+
+  if (!r.changed) {
+    std::println("up-to-date: {}", r.snapshot_filename);
+    return 0;
+  }
+
+  std::println("reindexed: {}", r.snapshot_filename);
+  return 0;
 }
 
 } // namespace
