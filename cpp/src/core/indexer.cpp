@@ -8,6 +8,7 @@
 
 #include "core/lang/ts/tsextractor.hpp"
 
+#include <filesystem>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 
@@ -124,7 +125,6 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
   auto files = get_source_files(repo);
 
   std::vector<std::unique_ptr<lang::ts::TSExtractor>> extractors(files.size());
-  std::vector<std::string> modules(files.size());
   std::vector<std::string> hashes(files.size());
   std::vector<std::uint64_t> line_counts(files.size());
 
@@ -134,7 +134,6 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     if (!extractors[i])
       continue;
 
-    modules[i] = extractors[i]->module_name(files[i]);
     hashes[i] = sha256_file(files[i]);
     line_counts[i] = count_lines(files[i]);
   }
@@ -179,10 +178,10 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     if (!extractors[i])
       continue;
 
-    const auto rel = fs::relative(files[i], repo).generic_string();
+    const auto rel_path = fs::relative(files[i], repo).generic_string();
 
     const FileId fid = g.add_file({
-        .path = rel,
+        .path = rel_path,
         .sha256 = std::move(hashes[i]),
         .language = lang::lang_from_extension(files[i].extension().string()),
     });
@@ -190,7 +189,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     const NodeId nid = g.add_node({
         .kind = NodeKind::File,
         .name = files[i].filename().string(),
-        .qualified_name = modules[i],
+        .qualified_name = rel_path,
         .file_id = fid,
         .start_line = 1,
         .end_line = line_counts[i],
@@ -198,7 +197,7 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
 
     if (fid != nid)
       throw errors::invariant_violation(
-          "build_graph_from_repo: file/node id drift at " + modules[i]);
+          "build_graph_from_repo: file/node id drift at " + rel_path);
 
     file_ids[i] = fid;
   }
@@ -416,14 +415,10 @@ IndexResult build_incremental(const IndexOptions &opts) {
 
     FileId fid = new_graph.add_file(new_records[i]);
 
-    auto extractor = lang::ts::make_extractor_for(opts.repo, abs_path);
-    std::string mod =
-        extractor ? extractor->module_name(abs_path) : new_records[i].path;
-
     NodeId nid = new_graph.add_node({
         .kind = NodeKind::File,
         .name = abs_path.filename().string(),
-        .qualified_name = mod,
+        .qualified_name = fs::relative(abs_path, opts.repo).generic_string(),
         .file_id = fid,
         .start_line = 1,
         .end_line = scans[i].line_count,
@@ -431,7 +426,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
 
     if (fid != nid)
       throw errors::invariant_violation(
-          "build_incremental: file/node id drift at " + mod);
+          "build_incremental: file/node id drift at " +
+          std::filesystem::relative(abs_path).generic_string());
 
     file_ids[i] = fid;
   }
