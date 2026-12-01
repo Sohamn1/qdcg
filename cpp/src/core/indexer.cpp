@@ -124,16 +124,10 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
 
   auto files = get_source_files(repo);
 
-  std::vector<std::unique_ptr<lang::ts::TSExtractor>> extractors(files.size());
   std::vector<std::string> hashes(files.size());
   std::vector<std::uint64_t> line_counts(files.size());
 
   for (std::size_t i = 0; i < files.size(); ++i) {
-    extractors[i] = lang::ts::make_extractor_for(repo, files[i]);
-
-    if (!extractors[i])
-      continue;
-
     hashes[i] = sha256_file(files[i]);
     line_counts[i] = count_lines(files[i]);
   }
@@ -151,10 +145,12 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
       if (i >= files.size())
         break;
 
-      if (!extractors[i])
+      auto extractor = lang::ts::make_extractor_for(repo, files[i]);
+
+      if (!extractor)
         continue;
 
-      per_file_nodes[i] = extractors[i]->extract(files[i], per_file_errors[i]);
+      per_file_nodes[i] = extractor->extract(files[i], per_file_errors[i]);
     }
   };
 
@@ -175,9 +171,6 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
   file_ids.reserve(files.size());
 
   for (std::size_t i = 0; i < files.size(); ++i) {
-    if (!extractors[i])
-      continue;
-
     const auto rel_path = fs::relative(files[i], repo).generic_string();
 
     const FileId fid = g.add_file({
@@ -202,9 +195,6 @@ Graph build_graph_from_repo(const std::filesystem::path &repo) {
     file_ids[i] = fid;
   }
   for (std::size_t i = 0; i < files.size(); ++i) {
-    if (!extractors[i])
-      continue;
-
     if (!per_file_errors[i].empty()) {
       std::println(stderr, "WARN: {}: {}", files[i].string(),
                    per_file_errors[i]);

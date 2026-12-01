@@ -29,10 +29,10 @@ protected:
   const std::filesystem::path &repo_root() const { return repo_root_; }
 };
 
-std::unique_ptr<TSExtractor>
+std::shared_ptr<TSExtractor>
 make_extractor(Lang lang, const std::filesystem::path &repo_root);
 
-std::unique_ptr<TSExtractor>
+std::shared_ptr<TSExtractor>
 make_extractor_for(const std::filesystem::path &repo_root,
                    const std::filesystem::path &path);
 
