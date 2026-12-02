@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,7 +14,7 @@ using NodeId = std::uint64_t;
 using FileId = NodeId;
 using EdgeId = std::uint64_t;
 
-inline constexpr NodeId kInvalidNodeId = 0;
+inline constexpr NodeId kInvalidNodeId = std::numeric_limits<NodeId>::max();
 inline constexpr std::uint32_t kFormatVersion = 1;
 
 enum class NodeKind : std::uint8_t {

@@ -1,4 +1,5 @@
 #include "core/graph.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -54,16 +55,16 @@ void Graph::build_indexes() {
       out_offsets[e.src + 1]++;
   }
 
-  for (std::uint32_t i = 0; i < n; ++i) {
+  for (std::uint64_t i = 0; i < n; ++i) {
     out_offsets[i + 1] += out_offsets[i];
   }
 
   out_edge_ids.resize(edges.size());
 
   {
-    std::vector<std::uint32_t> cursor(out_offsets.begin(),
+    std::vector<std::uint64_t> cursor(out_offsets.begin(),
                                       out_offsets.end() - 1);
-    for (std::uint32_t i = 0; i < edges.size(); ++i) {
+    for (std::uint64_t i = 0; i < edges.size(); ++i) {
       const NodeId s = edges[i].src;
       if (s < n)
         out_edge_ids[cursor[s]++] = i;
@@ -78,15 +79,15 @@ void Graph::build_indexes() {
       in_offsets[e.dst + 1]++;
   }
 
-  for (std::uint32_t i = 0; i < n; ++i) {
+  for (std::uint64_t i = 0; i < n; ++i) {
     in_offsets[i + 1] += in_offsets[i];
   }
 
   in_edge_ids.resize(edges.size());
 
   {
-    std::vector<std::uint32_t> cursor(in_offsets.begin(), in_offsets.end() - 1);
-    for (std::uint32_t i = 0; i < edges.size(); ++i) {
+    std::vector<std::uint64_t> cursor(in_offsets.begin(), in_offsets.end() - 1);
+    for (std::uint64_t i = 0; i < edges.size(); ++i) {
       const NodeId d = edges[i].dst;
       if (d < n)
         in_edge_ids[cursor[d]++] = i;
@@ -144,8 +145,8 @@ std::span<const EdgeId> Graph::out_edges(NodeId id) const {
   if (id >= nodes.size())
     return {};
 
-  const std::uint32_t begin = out_offsets[id];
-  const std::uint32_t end = out_offsets[id + 1];
+  const std::uint64_t begin = out_offsets[id];
+  const std::uint64_t end = out_offsets[id + 1];
   return {out_edge_ids.data() + begin, end - begin};
 }
 
@@ -155,8 +156,8 @@ std::span<const EdgeId> Graph::in_edges(NodeId id) const {
   if (id >= nodes.size())
     return {};
 
-  const std::uint32_t begin = in_offsets[id];
-  const std::uint32_t end = in_offsets[id + 1];
+  const std::uint64_t begin = in_offsets[id];
+  const std::uint64_t end = in_offsets[id + 1];
 
   return {in_edge_ids.data() + begin, end - begin};
 }
