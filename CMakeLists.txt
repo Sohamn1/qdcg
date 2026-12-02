@@ -33,15 +33,10 @@ find_package(OpenSSL REQUIRED)
 
 include(FetchContent)
 
-FetchContent_Declare(simdjson
-    GIT_REPOSITORY https://github.com/simdjson/simdjson.git
-    GIT_TAG        v5.3.0
-    GIT_SHALLOW    TRUE
+FetchContent_Declare(json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
 )
-
-set(BUILD_SHARED_LIBS         OFF CACHE BOOL "" FORCE)
-set(SIMDJSON_DEVELOPER_MODE   OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(simdjson)
+FetchContent_MakeAvailable(json)
 
 FetchContent_Declare(tree-sitter
     GIT_REPOSITORY https://github.com/tree-sitter/tree-sitter.git
@@ -66,7 +61,7 @@ if(QDCG_BUILD_TESTS)
     FetchContent_MakeAvailable(doctest)
 endif()
 
-# protobufs
+# protobuf schemas
 
 set(QDCG_PROTO_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/proto)
 set(QDCG_PROTO_SRC  ${CMAKE_CURRENT_BINARY_DIR}/generated/qdcg.pb.cc)
@@ -107,7 +102,7 @@ target_link_libraries(qdcg-core
     PUBLIC
         protobuf::libprotobuf
 
-        simdjson::simdjson
+        nlohmann_json::nlohmann_json
 
         Threads::Threads
 

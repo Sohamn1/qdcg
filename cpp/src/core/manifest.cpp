@@ -1,9 +1,11 @@
 #include "core/manifest.hpp"
 #include "core/errors.hpp"
 
-#include <simdjson.h>
+#include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <fstream>
+#include <iterator>
 
 namespace qdcg::core {
 
@@ -11,41 +13,16 @@ namespace {
 
 constexpr std::size_t kPrefixLen = 8;
 
-std::string json_escape(std::string_view s) {
-  std::string out;
-  out.reserve(s.size() + 4);
-  for (char c : s) {
-    switch (c) {
-    case '"':
-      out += "\\\"";
-      break;
-    case '\\':
-      out += "\\\\";
-      break;
-    case '\n':
-      out += "\\n";
-      break;
-    case '\r':
-      out += "\\r";
-      break;
-    case '\t':
-      out += "\\t";
-      break;
-    default:
-      out += c;
-      break;
-    }
-  }
-  return out;
-}
+std::string require_string(const nlohmann::json &obj, std::string_view key,
+                           const std::filesystem::path &path) {
+  auto it = obj.find(key);
 
-std::string require_string(simdjson::dom::object &obj, std::string_view key) {
-  std::string_view val;
-  if (obj[key].get_string().get(val) != simdjson::SUCCESS) {
+  if (it == obj.end() || !it->is_string()) {
     throw errors::manifest_corrupt("missing or non-string field '" +
-                                   std::string(key) + "'");
+                                   std::string(key) + "' in " + path.string());
   }
-  return std::string(val);
+
+  return it->get<std::string>();
 }
 
 } // namespace
@@ -68,27 +45,27 @@ Manifest::Manifest(const std::filesystem::path &path) {
   if (bytes.empty())
     throw errors::manifest_corrupt("empty file " + path.string());
 
-  simdjson::dom::parser parser;
-  simdjson::dom::element doc;
+  nlohmann::json doc;
 
-  auto err = parser.parse(bytes).get(doc);
-
-  if (err != simdjson::SUCCESS)
+  try {
+    doc = nlohmann::json::parse(bytes);
+  } catch (const nlohmann::json::parse_error &e) {
     throw errors::manifest_corrupt("JSON parse failed for " + path.string() +
-                                   ": " + simdjson::error_message(err));
+                                   ": " + e.what());
+  }
 
-  if (doc.type() != simdjson::dom::element_type::OBJECT)
+  if (!doc.is_object())
     throw errors::manifest_corrupt("top-level is not an object in " +
                                    path.string());
 
-  auto obj = doc.get_object().value();
+  auto it = doc.find("format_version");
 
-  std::uint64_t fv = 0;
-
-  if (obj["format_version"].get_uint64().get(fv) != simdjson::SUCCESS) {
-    throw errors::manifest_corrupt("missing format_version in " +
+  if (it == doc.end() || !it->is_number_unsigned()) {
+    throw errors::manifest_corrupt("missing or invalid format_version in " +
                                    path.string());
   }
+
+  const auto fv = it->get<std::uint64_t>();
 
   if (fv != kFormatVersion)
     throw errors::manifest_mismatch(static_cast<std::uint32_t>(fv),
@@ -96,49 +73,36 @@ Manifest::Manifest(const std::filesystem::path &path) {
 
   format_version = static_cast<std::uint32_t>(fv);
 
-  git_head = require_string(obj, "git_head");
-  merkle_root = require_string(obj, "merkle_root");
-  built_at = require_string(obj, "built_at");
+  git_head = require_string(doc, "git_head", path);
+  merkle_root = require_string(doc, "merkle_root", path);
+  built_at = require_string(doc, "built_at", path);
 
-  snapshots.clear();
+  auto snapshots_it = doc.find("snapshots");
 
-  simdjson::dom::array arr;
-
-  if (obj["snapshots"].get_array().get(arr) != simdjson::SUCCESS) {
+  if (snapshots_it == doc.end() || !snapshots_it->is_array()) {
     throw errors::manifest_corrupt(
         "'snapshots' is missing or not an array in " + path.string());
   }
 
-  for (auto elem : arr) {
-    std::string_view s;
+  snapshots.clear();
+  snapshots.reserve(snapshots_it->size());
 
-    if (elem.get_string().get(s) != simdjson::SUCCESS) {
+  for (const auto &elem : *snapshots_it) {
+    if (!elem.is_string()) {
       throw errors::manifest_corrupt("'snapshots' contains a non-string in " +
                                      path.string());
     }
 
-    snapshots.emplace_back(s);
+    snapshots.emplace_back(elem.get<std::string>());
   }
 }
 
 void Manifest::save(const std::filesystem::path &path) const {
-  std::ostringstream out;
-
-  out << "{\n";
-  out << "  \"format_version\": " << format_version << ",\n";
-  out << "  \"git_head\": \"" << json_escape(git_head) << "\",\n";
-  out << "  \"merkle_root\": \"" << json_escape(merkle_root) << "\",\n";
-  out << "  \"built_at\": \"" << json_escape(built_at) << "\",\n";
-  out << "  \"snapshots\": [";
-
-  for (std::size_t i = 0; i < snapshots.size(); ++i) {
-    if (i > 0)
-      out << ", ";
-    out << "\"" << json_escape(snapshots[i]) << "\"";
-  }
-
-  out << "]\n";
-  out << "}\n";
+  const nlohmann::json doc = {
+      {"format_version", format_version}, {"git_head", git_head},
+      {"merkle_root", merkle_root},       {"built_at", built_at},
+      {"snapshots", snapshots},
+  };
 
   auto tmp = path;
   tmp += ".tmp";
@@ -146,17 +110,27 @@ void Manifest::save(const std::filesystem::path &path) const {
   if (path.has_parent_path()) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
+
+    if (ec)
+      throw std::runtime_error("manifest: cannot create directory " +
+                               path.parent_path().string() + ": " +
+                               ec.message());
   }
 
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+
     if (!f)
       throw std::runtime_error("manifest: cannot open " + tmp.string() +
                                " for writing");
 
-    f << out.str();
+    f << doc.dump(2) << '\n';
+
     if (!f) {
-      std::filesystem::remove(tmp);
+      f.close();
+      std::error_code ec;
+      std::filesystem::remove(tmp, ec);
+
       throw std::runtime_error("manifest: write failed for " + tmp.string());
     }
   }
@@ -165,9 +139,11 @@ void Manifest::save(const std::filesystem::path &path) const {
   std::filesystem::rename(tmp, path, ec);
 
   if (ec) {
-    std::filesystem::remove(tmp, ec);
+    const auto error = ec.message();
+    std::filesystem::remove(tmp);
+
     throw std::runtime_error("manifest: rename failed " + tmp.string() +
-                             " -> " + path.string() + ": " + ec.message());
+                             " -> " + path.string() + ": " + error);
   }
 }
 
@@ -189,15 +165,18 @@ snapshot_filename_from_merkle(std::string_view merkle_root) {
 
   std::string prefix;
   prefix.reserve(kPrefixLen);
+
   for (std::size_t i = 0; i < kPrefixLen; ++i) {
     char c = static_cast<char>(
         std::tolower(static_cast<unsigned char>(merkle_root[i])));
+
     if (!std::isxdigit(static_cast<unsigned char>(c))) {
       throw std::invalid_argument(
           "snapshot_filename_from_merkle: non-hex character '" +
           std::string(1, merkle_root[i]) + "' at position " +
           std::to_string(i));
     }
+
     prefix.push_back(c);
   }
 
