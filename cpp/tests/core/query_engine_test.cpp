@@ -1,0 +1,519 @@
+#include "core/graph.hpp"
+#include "core/query_engine.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <string>
+
+using namespace qdcg::core;
+
+namespace {
+
+struct Fixture {
+  Graph g;
+  FileId fid;
+  std::vector<NodeId> nids;
+};
+
+Fixture make_single_file_graph() {
+  Fixture f;
+  f.fid = f.g.add_file(
+      {.path = "test.py", .sha256 = "abc", .language = Lang::Python});
+
+  f.g.add_node({.kind = NodeKind::File,
+                .name = "test.py",
+                .qualified_name = "test.py",
+                .file_id = f.fid,
+                .start_line = 1,
+                .end_line = 100});
+
+  f.nids.push_back(f.g.add_node({.kind = NodeKind::Class,
+                                 .name = "Parser",
+                                 .qualified_name = "test.Parser",
+                                 .file_id = f.fid,
+                                 .start_line = 10,
+                                 .end_line = 30}));
+
+  f.nids.push_back(f.g.add_node({.kind = NodeKind::Method,
+                                 .name = "parse",
+                                 .qualified_name = "test.Parser.parse",
+                                 .file_id = f.fid,
+                                 .start_line = 15,
+                                 .end_line = 25}));
+
+  f.nids.push_back(f.g.add_node({.kind = NodeKind::Function,
+                                 .name = "main",
+                                 .qualified_name = "test.main",
+                                 .file_id = f.fid,
+                                 .start_line = 40,
+                                 .end_line = 50}));
+
+  f.nids.push_back(f.g.add_node({.kind = NodeKind::Variable,
+                                 .name = "CONFIG",
+                                 .qualified_name = "test.CONFIG",
+                                 .file_id = f.fid,
+                                 .start_line = 5,
+                                 .end_line = 5}));
+
+  f.g.build_indexes();
+  return f;
+}
+
+} // namespace
+
+TEST_CASE("find_def: exact match returns one result") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "test.main"});
+
+  CHECK(r["status"] == true);
+  REQUIRE(r["results"].size() == 1);
+  CHECK(r["results"][0]["file"] == "test.py");
+  CHECK(r["results"][0]["kind"] == "function");
+  CHECK(r["results"][0]["qualified_name"] == "test.main");
+  CHECK(r["results"][0]["start_line"] == 40);
+  CHECK(r["results"][0]["end_line"] == 50);
+}
+
+TEST_CASE("find_def: fuzzy match returns all candidates") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "parse",
+              .qualified_name = "a.parse",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "parse",
+              .qualified_name = "b.parse",
+              .file_id = fid});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "parse"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"].size() == 2);
+}
+
+TEST_CASE("find_def: exact match wins, fuzzy not included") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "x",
+              .qualified_name = "x",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "x",
+              .qualified_name = "a.x",
+              .file_id = fid});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "x"});
+
+  REQUIRE(r["results"].size() == 1);
+  CHECK(r["results"][0]["qualified_name"] == "x");
+}
+
+TEST_CASE("find_def: exact miss falls back to fuzzy") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "x",
+              .qualified_name = "a.x",
+              .file_id = fid});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "x",
+              .qualified_name = "b.x",
+              .file_id = fid});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "x"});
+
+  REQUIRE(r["results"].size() == 2);
+  CHECK(r["results"][0]["qualified_name"] == "a.x");
+  CHECK(r["results"][1]["qualified_name"] == "b.x");
+}
+
+TEST_CASE("find_def: unknown symbol returns empty results, status true") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "nope"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"].is_array());
+  CHECK(r["results"].empty());
+}
+
+TEST_CASE("find_def: skips file nodes") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "find_def", .symbol = "test.py"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"].empty());
+}
+
+TEST_CASE("find_def: unknown op returns error envelope") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "nonexistent_op", .symbol = "x"});
+
+  CHECK(r["status"] == false);
+  CHECK(r.contains("error"));
+}
+
+TEST_CASE("find_refs: returns incoming edges grouped by file") {
+  Graph g;
+  auto fid1 =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  auto fid2 =
+      g.add_file({.path = "b.py", .sha256 = "y", .language = Lang::Python});
+
+  auto file_a = g.add_node({.kind = NodeKind::File,
+                            .name = "a.py",
+                            .qualified_name = "a.py",
+                            .file_id = fid1});
+  auto file_b [[gnu::unused]] = g.add_node({.kind = NodeKind::File,
+                                            .name = "b.py",
+                                            .qualified_name = "b.py",
+                                            .file_id = fid2});
+  auto foo = g.add_node({.kind = NodeKind::Function,
+                         .name = "foo",
+                         .qualified_name = "a.foo",
+                         .file_id = fid1,
+                         .start_line = 10});
+  auto bar = g.add_node({.kind = NodeKind::Function,
+                         .name = "bar",
+                         .qualified_name = "b.bar",
+                         .file_id = fid2,
+                         .start_line = 42});
+
+  g.add_edge({.src = file_a, .dst = foo, .kind = EdgeKind::Contains});
+  g.add_edge({.src = bar, .dst = foo, .kind = EdgeKind::Calls});
+
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "a.foo"});
+
+  CHECK(r["status"] == true);
+  REQUIRE(r["results"].size() == 2);
+
+  auto it = std::find_if(r["results"].begin(), r["results"].end(),
+                         [](const auto &e) { return e["file"] == "b.py"; });
+
+  REQUIRE(it != r["results"].end());
+  REQUIRE((*it)["references"].size() == 1);
+  CHECK((*it)["references"][0]["line"] == 42);
+  CHECK((*it)["references"][0]["kind"] == "calls");
+
+  auto it_a = std::find_if(r["results"].begin(), r["results"].end(),
+                           [](const auto &e) { return e["file"] == "a.py"; });
+
+  REQUIRE(it_a != r["results"].end());
+  CHECK((*it_a)["references"][0]["kind"] == "contains");
+}
+
+TEST_CASE("find_refs: multiple references in same file are grouped") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  auto file_node [[gnu::unused]] = g.add_node({.kind = NodeKind::File,
+                                               .name = "a.py",
+                                               .qualified_name = "a.py",
+                                               .file_id = fid});
+  auto target = g.add_node({.kind = NodeKind::Function,
+                            .name = "foo",
+                            .qualified_name = "a.foo",
+                            .file_id = fid});
+  auto c1 = g.add_node({.kind = NodeKind::Function,
+                        .name = "c1",
+                        .qualified_name = "a.c1",
+                        .file_id = fid,
+                        .start_line = 10});
+  auto c2 = g.add_node({.kind = NodeKind::Function,
+                        .name = "c2",
+                        .qualified_name = "a.c2",
+                        .file_id = fid,
+                        .start_line = 20});
+
+  g.add_edge({.src = c1, .dst = target, .kind = EdgeKind::Calls});
+  g.add_edge({.src = c2, .dst = target, .kind = EdgeKind::Calls});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "a.foo"});
+
+  auto it = std::find_if(r["results"].begin(), r["results"].end(),
+                         [](const auto &e) { return e["file"] == "a.py"; });
+
+  REQUIRE(it != r["results"].end());
+  CHECK((*it)["references"].size() == 2);
+
+  CHECK((*it)["references"][0]["line"] == 10);
+  CHECK((*it)["references"][1]["line"] == 20);
+}
+
+TEST_CASE("find_refs: no incoming edges returns empty results") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "nonexistent"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"].empty());
+}
+
+TEST_CASE("find_refs: skips file nodes as targets") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "find_refs", .symbol = "test.py"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"].empty());
+}
+
+TEST_CASE("call_graph: direct caller and callee") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+  auto a = g.add_node({.kind = NodeKind::Function,
+                       .name = "a",
+                       .qualified_name = "a.a",
+                       .file_id = fid,
+                       .start_line = 1});
+  auto b = g.add_node({.kind = NodeKind::Function,
+                       .name = "b",
+                       .qualified_name = "a.b",
+                       .file_id = fid,
+                       .start_line = 10});
+  g.add_edge({.src = a, .dst = b, .kind = EdgeKind::Calls});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "a.a"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"]["nodes"].size() == 2);
+  CHECK(r["results"]["edges"].size() == 1);
+
+  CHECK(r["results"]["nodes"][0]["name"] == "a");
+  CHECK(r["results"]["nodes"][1]["name"] == "b");
+
+  CHECK(r["results"]["edges"][0]["src"] == 0);
+  CHECK(r["results"]["edges"][0]["dst"] == 1);
+  CHECK(r["results"]["edges"][0]["kind"] == "calls");
+}
+
+TEST_CASE("call_graph: diamond dedups nodes") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+  auto A = g.add_node({.kind = NodeKind::Function,
+                       .name = "A",
+                       .qualified_name = "a.A",
+                       .file_id = fid});
+  auto B = g.add_node({.kind = NodeKind::Function,
+                       .name = "B",
+                       .qualified_name = "a.B",
+                       .file_id = fid});
+  auto C = g.add_node({.kind = NodeKind::Function,
+                       .name = "C",
+                       .qualified_name = "a.C",
+                       .file_id = fid});
+  auto D = g.add_node({.kind = NodeKind::Function,
+                       .name = "D",
+                       .qualified_name = "a.D",
+                       .file_id = fid});
+
+  g.add_edge({.src = A, .dst = B, .kind = EdgeKind::Calls});
+  g.add_edge({.src = A, .dst = C, .kind = EdgeKind::Calls});
+  g.add_edge({.src = B, .dst = D, .kind = EdgeKind::Calls});
+  g.add_edge({.src = C, .dst = D, .kind = EdgeKind::Calls});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "a.A"});
+
+  CHECK(r["results"]["nodes"].size() == 4);
+  CHECK(r["results"]["edges"].size() == 4);
+}
+
+TEST_CASE("call_graph: depth limit bounds traversal") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid});
+
+  std::vector<NodeId> chain;
+  for (const char *name : {"A", "B", "C", "D", "E"}) {
+    chain.push_back(g.add_node({.kind = NodeKind::Function,
+                                .name = name,
+                                .qualified_name = std::string("a.") + name,
+                                .file_id = fid}));
+  }
+  for (std::size_t i = 0; i + 1 < chain.size(); ++i) {
+    g.add_edge({.src = chain[i], .dst = chain[i + 1], .kind = EdgeKind::Calls});
+  }
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r =
+      q.exec_query(Query{.op = "call_graph", .symbol = "a.A", .context = 2});
+
+  CHECK(r["results"]["nodes"].size() == 3);
+  CHECK(r["results"]["edges"].size() == 2);
+}
+
+TEST_CASE("call_graph: no outgoing calls gives single node") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "test.main"});
+
+  CHECK(r["results"]["nodes"].size() == 1);
+  CHECK(r["results"]["nodes"][0]["name"] == "main");
+  CHECK(r["results"]["edges"].empty());
+}
+
+TEST_CASE("call_graph: unknown symbol returns empty") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "call_graph", .symbol = "nope"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"]["nodes"].empty());
+  CHECK(r["results"]["edges"].empty());
+}
+
+TEST_CASE("file_context: returns nodes in file, sorted by start_line") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "file_context", .symbol = "test.py"});
+
+  CHECK(r["status"] == true);
+
+  auto &nodes = r["results"]["nodes"];
+  REQUIRE(nodes.size() == 4); // Parser, parse, main, CONFIG
+
+  CHECK(nodes[0]["name"] == "CONFIG");
+  CHECK(nodes[0]["start_line"] == 5);
+  CHECK(nodes[0]["kind"] == "variable");
+  CHECK(nodes[1]["name"] == "Parser");
+  CHECK(nodes[1]["kind"] == "class");
+  CHECK(nodes[2]["name"] == "parse");
+  CHECK(nodes[2]["kind"] == "method");
+  CHECK(nodes[3]["name"] == "main");
+  CHECK(nodes[3]["kind"] == "function");
+}
+
+TEST_CASE("file_context: file node not included in results") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r = q.exec_query(Query{.op = "file_context", .symbol = "test.py"});
+  for (const auto &n : r["results"]["nodes"]) {
+    CHECK(n["kind"] != "file");
+  }
+}
+
+TEST_CASE("file_context: unknown path returns empty") {
+  auto [g, fid, nids] = make_single_file_graph();
+  QueryEngine q(g);
+
+  auto r =
+      q.exec_query(Query{.op = "file_context", .symbol = "nonexistent.py"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"]["nodes"].empty());
+}
+
+TEST_CASE("file_context: empty file (only file node) returns no nodes") {
+  Graph g;
+  auto fid =
+      g.add_file({.path = "empty.py", .sha256 = "x", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "empty.py",
+              .qualified_name = "empty.py",
+              .file_id = fid});
+  g.build_indexes();
+
+  QueryEngine q(g);
+  auto r = q.exec_query(Query{.op = "file_context", .symbol = "empty.py"});
+
+  CHECK(r["status"] == true);
+  CHECK(r["results"]["nodes"].empty());
+}
+
+TEST_CASE("file_context: multiple files are separated correctly") {
+  Graph g;
+  auto fid1 =
+      g.add_file({.path = "a.py", .sha256 = "x", .language = Lang::Python});
+  auto fid2 =
+      g.add_file({.path = "b.py", .sha256 = "y", .language = Lang::Python});
+  g.add_node({.kind = NodeKind::File,
+              .name = "a.py",
+              .qualified_name = "a.py",
+              .file_id = fid1});
+  g.add_node({.kind = NodeKind::File,
+              .name = "b.py",
+              .qualified_name = "b.py",
+              .file_id = fid2});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "fa",
+              .qualified_name = "a.fa",
+              .file_id = fid1,
+              .start_line = 10});
+  g.add_node({.kind = NodeKind::Function,
+              .name = "fb",
+              .qualified_name = "b.fb",
+              .file_id = fid2,
+              .start_line = 20});
+  g.build_indexes();
+
+  QueryEngine q(g);
+
+  auto ra = q.exec_query(Query{.op = "file_context", .symbol = "a.py"});
+  REQUIRE(ra["results"]["nodes"].size() == 1);
+  CHECK(ra["results"]["nodes"][0]["name"] == "fa");
+
+  auto rb = q.exec_query(Query{.op = "file_context", .symbol = "b.py"});
+  REQUIRE(rb["results"]["nodes"].size() == 1);
+  CHECK(rb["results"]["nodes"][0]["name"] == "fb");
+}
