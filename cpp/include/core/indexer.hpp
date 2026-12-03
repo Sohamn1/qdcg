@@ -10,9 +10,15 @@ struct IndexOptions {
   std::string git_head;
 };
 
+enum class BuildStatus : std::uint8_t {
+  Failed,
+  Unchanged,
+  Built,
+  Reindexed,
+};
+
 struct IndexResult {
-  bool ok = false;
-  bool changed = false;
+  BuildStatus status = BuildStatus::Failed;
   std::string snapshot_filename = "";
   std::string error = "";
 };

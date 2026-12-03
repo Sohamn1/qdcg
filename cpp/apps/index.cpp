@@ -88,14 +88,15 @@ int cmd_build(const Args &a) {
   IndexOptions opts{a.repo, a.repo / ".qdcg", current_git_head(a.repo)};
   auto r = build_full(opts);
 
-  if (!r.ok) {
+  if (r.status == qdcg::core::BuildStatus::Failed) {
     std::println(stderr, "build failed: {}", r.error);
     return 1;
   }
 
-  if (r.changed)
+  if (r.status == qdcg::core::BuildStatus::Built)
     std::println("built: {}", r.snapshot_filename);
-  else
+
+  if (r.status == qdcg::core::BuildStatus::Unchanged)
     std::println("up-to-date: {}", r.snapshot_filename);
 
   return 0;
@@ -133,17 +134,22 @@ int cmd_reindex(const Args &a) {
       .repo = repo, .qdcg_dir = qdcg_dir, .git_head = git_head};
   auto r = qdcg::core::build_incremental(opts);
 
-  if (!r.ok) {
+  if (r.status == qdcg::core::BuildStatus::Failed) {
     std::println(stderr, "reindex failed: {}", r.error);
     return 1;
   }
 
-  if (!r.changed) {
+  if (r.status == qdcg::core::BuildStatus::Unchanged) {
     std::println("up-to-date: {}", r.snapshot_filename);
     return 0;
   }
 
-  std::println("reindexed: {}", r.snapshot_filename);
+  if (r.status == qdcg::core::BuildStatus::Reindexed)
+    std::println("reindexed: {}", r.snapshot_filename);
+
+  if (r.status == qdcg::core::BuildStatus::Built)
+    std::println("built: {}", r.snapshot_filename);
+
   return 0;
 }
 

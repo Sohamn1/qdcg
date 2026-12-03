@@ -40,8 +40,7 @@ TEST_CASE("indexer: build_full creates one snapshot on fresh repo") {
   IndexOptions opts{repo, qdcg_dir, ""};
   auto r = build_full(opts);
 
-  CHECK(r.ok);
-  CHECK(r.changed);
+  CHECK(r.status == BuildStatus::Built);
   CHECK_FALSE(r.snapshot_filename.empty());
 
   Manifest m(qdcg_dir / "manifest.json");
@@ -61,12 +60,10 @@ TEST_CASE("indexer: build_full is idempotent") {
 
   IndexOptions opts{repo, qdcg_dir, ""};
   auto r1 = build_full(opts);
-  REQUIRE(r1.ok);
-  REQUIRE(r1.changed);
+  REQUIRE(r1.status == BuildStatus::Built);
 
   auto r2 = build_full(opts);
-  CHECK(r2.ok);
-  CHECK_FALSE(r2.changed);
+  CHECK(r2.status == BuildStatus::Unchanged);
   CHECK(r2.snapshot_filename == r1.snapshot_filename);
 
   Manifest m(qdcg_dir / "manifest.json");
@@ -86,8 +83,7 @@ TEST_CASE("indexer: build_full prunes to 3 snapshots") {
   for (int i = 0; i < 5; ++i) {
     std::ofstream(repo / "demo.py") << "v" << i << "\n";
     auto r = build_full(opts);
-    REQUIRE(r.ok);
-    REQUIRE(r.changed);
+    REQUIRE(r.status == BuildStatus::Built);
     filenames.push_back(r.snapshot_filename);
   }
 
@@ -130,8 +126,7 @@ TEST_CASE("indexer: rebuilding an old snapshot promotes it to current") {
   std::ofstream(repo / "demo.py") << "v0\n";
   auto r = build_full(opts);
 
-  REQUIRE(r.ok);
-  CHECK(r.changed);
+  CHECK(r.status == BuildStatus::Built);
   CHECK(r.snapshot_filename == filenames[0]);
 
   Manifest m(qdcg_dir / "manifest.json");
@@ -148,15 +143,14 @@ TEST_CASE("build_incremental: only re-extracts changed files") {
   IndexOptions opts{repo, repo / ".qdcg", ""};
 
   auto r1 = build_full(opts);
-  REQUIRE(r1.ok);
+  REQUIRE(r1.status != BuildStatus::Failed);
 
   std::ofstream(repo / "demo.py")
       << "def a(): pass\ndef b(): pass\ndef c(): pass\n";
 
   auto r2 = build_incremental(opts);
 
-  REQUIRE(r2.ok);
-  CHECK(r2.changed);
+  CHECK(r2.status == BuildStatus::Reindexed);
   CHECK(r2.snapshot_filename != r1.snapshot_filename);
 
   Graph g = snapshot_load(snapshot_path(opts.qdcg_dir, r2.snapshot_filename));
@@ -174,8 +168,7 @@ TEST_CASE("build_incremental: unchanged repo is a no-op") {
 
   auto r2 = build_incremental(opts);
 
-  CHECK(r2.ok);
-  CHECK_FALSE(r2.changed);
+  CHECK(r2.status == BuildStatus::Unchanged);
   CHECK(r2.snapshot_filename == r1.snapshot_filename);
 
   fs::remove_all(repo);
@@ -187,8 +180,7 @@ TEST_CASE("build_incremental: falls back to full on missing manifest") {
 
   auto r = build_incremental(opts);
 
-  CHECK(r.ok);
-  CHECK(r.changed);
+  CHECK(r.status == BuildStatus::Built);
   CHECK(fs::exists(repo / ".qdcg" / "manifest.json"));
 
   fs::remove_all(repo);
@@ -203,12 +195,12 @@ TEST_CASE("build_incremental: multiple files don't drift IDs") {
   std::ofstream(repo / "b.py") << "def b(): pass\n";
 
   IndexOptions opts{repo, repo / ".qdcg", ""};
-  REQUIRE(build_full(opts).ok);
+  REQUIRE(build_full(opts).status != BuildStatus::Failed);
 
   std::ofstream(repo / "a.py") << "def a(): pass\ndef c(): pass\n";
 
   auto r = build_incremental(opts);
-  CHECK(r.ok);
+  CHECK(r.status != BuildStatus::Failed);
 
   auto g = snapshot_load(snapshot_path(opts.qdcg_dir, r.snapshot_filename));
   for (std::size_t i = 0; i < g.file_count(); ++i) {

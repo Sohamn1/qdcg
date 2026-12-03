@@ -271,7 +271,7 @@ IndexResult build_full(const IndexOptions &opts) {
   std::error_code ec;
   std::filesystem::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {.ok = false,
+    return {.status = BuildStatus::Failed,
             .error = "cannot create " + opts.qdcg_dir.string() + ": " +
                      ec.message()};
 
@@ -289,8 +289,8 @@ IndexResult build_full(const IndexOptions &opts) {
       manifest.snapshots.front() == filename.string()) {
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
-    return {
-        .ok = true, .changed = false, .snapshot_filename = filename.string()};
+    return {.status = BuildStatus::Unchanged,
+            .snapshot_filename = filename.string()};
   }
 
   snapshot_save(g, snap_path);
@@ -322,7 +322,7 @@ IndexResult build_full(const IndexOptions &opts) {
 
   manifest.save(manifest_path);
 
-  return {.ok = true, .changed = true, .snapshot_filename = filename.string()};
+  return {.status = BuildStatus::Built, .snapshot_filename = filename.string()};
 }
 
 IndexResult build_incremental(const IndexOptions &opts) {
@@ -331,7 +331,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
   std::error_code ec;
   fs::create_directories(opts.qdcg_dir, ec);
   if (ec)
-    return {.ok = false, .error = "cannot create " + opts.qdcg_dir.string()};
+    return {.status = BuildStatus::Failed,
+            .error = "cannot create " + opts.qdcg_dir.string()};
 
   auto manifest_path = opts.qdcg_dir / "manifest.json";
   Manifest manifest;
@@ -372,8 +373,7 @@ IndexResult build_incremental(const IndexOptions &opts) {
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
 
-    return {.ok = true,
-            .changed = false,
+    return {.status = BuildStatus::Unchanged,
             .snapshot_filename = manifest.snapshots.front()};
   }
 
@@ -472,8 +472,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
   if (manifest.snapshots.front() == filename.string()) {
     manifest.git_head = opts.git_head;
     manifest.save(manifest_path);
-    return {
-        .ok = true, .changed = false, .snapshot_filename = filename.string()};
+    return {.status = BuildStatus::Unchanged,
+            .snapshot_filename = filename.string()};
   }
 
   snapshot_save(new_graph, snap_path);
@@ -503,7 +503,8 @@ IndexResult build_incremental(const IndexOptions &opts) {
   }
 
   manifest.save(manifest_path);
-  return {.ok = true, .changed = true, .snapshot_filename = filename.string()};
+  return {.status = BuildStatus::Reindexed,
+          .snapshot_filename = filename.string()};
 }
 
 } // namespace qdcg::core
